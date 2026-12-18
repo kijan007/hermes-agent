@@ -1,4 +1,4 @@
-"""M2a: a guardrail halt (identical_call_streak_halt) ends a kanban worker's turn as
+"""M2a: a guardrail halt (same_tool_failure_halt) ends a kanban worker's turn as
 ``blocked`` via a terminal ``kanban_block`` call — never as a narrated stop, which the
 dispatcher books ``protocol_violation``."""
 
@@ -33,13 +33,13 @@ def test_release_halt_clears_only_matching_codes():
     assert ctl.release_halt() is None  # nothing recorded
     from agent.tool_guardrails import ToolCallSignature
 
-    decision = ctl._decide("halt", "identical_call_streak_halt", "terminal", 5, ToolCallSignature("terminal", "h"))
+    decision = ctl._decide("halt", "same_tool_failure_halt", "terminal", 5, ToolCallSignature("terminal", "h"))
     assert ctl.halt_decision is decision
     # Non-matching code: no release.
     assert ctl.release_halt(only_codes={"loop_web_search_cap"}) is None
     assert ctl.halt_decision is decision
     # Matching code: releases and returns the decision.
-    assert ctl.release_halt(only_codes={"identical_call_streak_halt"}) is decision
+    assert ctl.release_halt(only_codes={"same_tool_failure_halt"}) is decision
     assert ctl.halt_decision is None
 
 
@@ -62,33 +62,34 @@ def test_redirect_enabled_only_for_kanban_worker_without_terminal_call(monkeypat
 
 def test_block_nudge_names_guardrail_halt_reason(monkeypatch):
     _test_env(monkeypatch)
-    decision = SimpleNamespace(code="identical_call_streak_halt", tool_name="web_search", count=5)
+    decision = SimpleNamespace(code="same_tool_failure_halt", tool_name="web_search", count=5)
     nudge = build_guardrail_halt_block_nudge(decision)
-    assert 'reason="Guardrail-Halt: identical_call_streak_halt"' in nudge
+    assert 'reason="Guardrail-Halt: same_tool_failure_halt"' in nudge
     assert "kanban_block" in nudge
     assert "t_guardrail" in nudge
     assert "protocol violation" in nudge
 
 
 def _run_halted_turn(monkeypatch, *, block_call: bool, max_iterations: int = 12):
-    """Run a turn that hits the identical_call_streak_halt; the follow-up response either
+    """Run a turn that hits the same_tool_failure_halt; the follow-up response either
     calls ``kanban_block`` (block_call=True) or just narrates.
 
-    The streak halt fires on the 5th identical SUCCESSFUL call (observe_call,
-    no_progress_block_after=5), so the mock must return a successful identical
-    result — a failing call feeds ``repeated_exact_failure_block`` instead, which
-    is a caller-block code that keeps ending the turn.
+    Upstream v1.0.6 (#96247) turned the identical-call streak into a steer, so the
+    streak no longer ends a turn. The remaining turn-ending loop verdict is the
+    same-tool-failure halt: the same tool failing again and again with DIFFERENT
+    args, ``same_tool_failure_halt_after`` (8) times in a row.
     """
     _test_env(monkeypatch)
     agent = _make_agent("web_search", "kanban_block", max_iterations=max_iterations,
                         config=_hard_stop_config())
-    same_args = {"query": "same"}
+    # Same tool, DIFFERENT args each time, every call failing: that is the
+    # same_tool_failure halt (hard_stop_after.same_tool_failure = 8).
     halted = [
         _mock_response(
             content="", finish_reason="tool_calls",
-            tool_calls=[_mock_tool_call("web_search", json.dumps(same_args), f"c{i}")],
+            tool_calls=[_mock_tool_call("web_search", json.dumps({"query": f"q{i}"}), f"c{i}")],
         )
-        for i in range(1, 6)  # exactly 5: the halt fires on the 5th observe_call
+        for i in range(1, 9)  # exactly 8: the halt fires on the 8th failure
     ]
     narrate = _mock_response(content="I'm stuck.", finish_reason="stop", tool_calls=None)
     if block_call:
@@ -96,7 +97,7 @@ def _run_halted_turn(monkeypatch, *, block_call: bool, max_iterations: int = 12)
             _mock_response(
                 content="", finish_reason="tool_calls",
                 tool_calls=[_mock_tool_call("kanban_block", json.dumps(
-                    {"reason": "Guardrail-Halt: identical_call_streak_halt", "kind": "transient"}
+                    {"reason": "Guardrail-Halt: same_tool_failure_halt", "kind": "transient"}
                 ), "c_block")],
             ),
             narrate,  # turn closes normally after the terminal board call
@@ -108,7 +109,7 @@ def _run_halted_turn(monkeypatch, *, block_call: bool, max_iterations: int = 12)
     agent.client.chat.completions.create.side_effect = halted + followup
 
     with (
-        # Successful identical results feed the identical_call_streak_halt; a failure
+        # Successful identical results feed the same_tool_failure_halt; a failure
         # would feed repeated_exact_failure_block instead. kanban_block also succeeds
         # (the board call is mocked — the test only asserts the message flow).
         patch("model_tools.handle_function_call", return_value=json.dumps({"ok": True})),
@@ -126,11 +127,11 @@ def test_halt_redirects_to_kanban_block_call(monkeypatch):
     result = _run_halted_turn(monkeypatch, block_call=True)
     assert result["turn_exit_reason"].startswith("text_response")
     # The guardrail cause stays reportable and the redirect is named.
-    assert result["guardrail"]["code"] == "identical_call_streak_halt"
+    assert result["guardrail"]["code"] == "same_tool_failure_halt"
     assert result["guardrail_redirect"] == "kanban_block"
     # The instruction carried the reasoned comment for the block call.
     tool_contents = [m["content"] for m in result["messages"] if m.get("role") == "user"]
-    assert any("Guardrail-Halt: identical_call_streak_halt" in c for c in tool_contents)
+    assert any("Guardrail-Halt: same_tool_failure_halt" in c for c in tool_contents)
 
 
 def test_unanswered_redirect_falls_back_to_kanban_stop_guard(monkeypatch):
@@ -140,4 +141,4 @@ def test_unanswered_redirect_falls_back_to_kanban_stop_guard(monkeypatch):
     # The turn ended via the narrated stop (dispatcher books the violation as before);
     # crucially the redirect did not loop forever and the guardrail cause is on record.
     user_rows = [m["content"] for m in result["messages"] if m.get("role") == "user"]
-    assert any("Guardrail-Halt: identical_call_streak_halt" in c for c in user_rows)
+    assert any("Guardrail-Halt: same_tool_failure_halt" in c for c in user_rows)

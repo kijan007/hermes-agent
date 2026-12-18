@@ -19,8 +19,9 @@ from agent.delegation_context import owned_kanban_task
 # worker's next move is hand the card back blocked — not more tool calls. Caller-block
 # decisions (loop caps, repeated-exact-failure) keep ending the turn.
 _GUARDRAIL_HALT_REDIRECT_CODES = frozenset({
-    "identical_call_streak_halt",
-    "identical_cycle_halt",
+    # Upstream v1.0.6 renamed the identical-call family from ``*_halt`` to ``*_steer``
+    # (#96247: a repeated identical call steers the turn, it never ends it), so the only
+    # loop-detector code that can still end a turn is the same-tool-failure halt.
     "same_tool_failure_halt",
 })
 
@@ -30,7 +31,7 @@ _GUARDRAIL_HALT_REDIRECT_MAX_ATTEMPTS = 1
 
 
 # Every tool that ends this worker's responsibility for the card, not just the two that
-# close it out: ``kanban_request_review`` moves it to ``review`` (goals.py's continuation /
+# close it out: ``kanban_request_review`` moves it to ``review`` (hermes_cli/goals/kanban_loop.py's continuation /
 # finalize prompts tell builders to call it) and ``kanban_request_changes`` returns it to
 # ``ready`` (the sdlc-review skill tells reviewers to). Nudging after either asks a worker
 # that did the right thing to ``kanban_complete`` a card it must not close.
@@ -149,8 +150,8 @@ def build_guardrail_halt_block_nudge(decision: Any, *, task_id: Optional[str] = 
 
 
 __all__ = [
-    "build_kanban_stop_nudge",
     "build_guardrail_halt_block_nudge",
+    "build_kanban_stop_nudge",
     "guardrail_halt_redirect_enabled",
     "kanban_stop_nudge_enabled",
     "session_called_kanban_terminal",
