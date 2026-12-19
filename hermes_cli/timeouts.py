@@ -102,7 +102,7 @@ def _configured_timeout(provider_id: str, model: str | None, model_key: str, pro
     try:
         from hermes_cli.config import load_config_readonly
         config = load_config_readonly()
-    except Exception:
+    except Exception:  # health: allow BLE001 -- config read is best-effort: no readable config means no configured timeout
         return None
     if not isinstance(config, dict):
         return None

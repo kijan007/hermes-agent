@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- t_79cf2f8e: guardrail-halt exit sentinel (76) lets the dispatcher park a halted worker blocked instead of re-dispatching; growth is the constant + its comment
 """SQLite-backed Kanban board shared across profiles (the cross-profile coordination primitive).
 
 Lives under the shared Hermes root: ``default`` board DB at ``<root>/kanban.db`` (pre-boards

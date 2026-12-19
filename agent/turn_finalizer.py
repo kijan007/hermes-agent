@@ -688,7 +688,7 @@ def _settle_leftover_steer(agent, result) -> bool:
     return user_stop
 
 
-def finalize_turn(
+def finalize_turn(  # health: allow CC -- M2a: guardrail halt released into a kanban_block redirect stays reportable on the turn result
     agent, *, final_response, api_call_count, interrupted, failed, messages, conversation_history,
     effective_task_id, turn_id, user_message, original_user_message, _should_review_memory,
     _turn_exit_reason, _pending_verification_response=None,

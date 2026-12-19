@@ -110,7 +110,7 @@ def test_deadline_cuts_stream_that_keeps_trickling():
 
     def trickling_stream():
         for i in range(100_000):
-            time.sleep(0.005)
+            time.sleep(0.005)  # health: allow HX013 -- the trickle pace IS the slow provider under test (chunks flow forever, deadline must cut it)
             chunk = _FakeChunk(i)
             consumed.append(i)
             yield chunk

@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- t_7bb26ba4: wall-clock API-call deadline (one call blocked 3885s with chunks trickling); the added lines are the deadline stamp + per-chunk check on the existing streaming path
 """API-call helpers extracted from :class:`AIAgent`: non-streaming and streaming
 request drivers, request kwargs builder, assistant-message materializer,
 provider-fallback activator, max-iterations handler, per-turn resource cleanup.
