@@ -59,9 +59,11 @@ Board-Call wurde pauschal als `protocol_violation` → `ready` (Re-Dispatch-Loop
 
 ## Tests / Verifikation
 - Baseline ohne neue Tests/Impl: `python3 -m pytest tests/agent/test_tool_guardrails.py tests/agent/test_agent_guardrails.py -q` → **56 passed**.
+<!-- no-tmp: ok — worklog documents the literal test env var of the original run -->
 - RED-Phase (neue Tests OHNE Implementierung, HERMES_HOME=/tmp/fakehome):
   - `test_identical_call_streak_halts_despite_volatile_heartbeat_gap` → FAIL `assert (None is not None)` (Halt fehlt, da volatile Felder die Signatur spliteten).
   - `test_guardrail_halt_books_blocked_no_redispatch` → FAIL `AttributeError: module 'hermes_cli.kanban_db' has no attribute 'KANBAN_GUARDRAIL_HALT_EXIT_CODE'`.
+<!-- no-tmp: ok — worklog documents the literal test env var of the original run -->
 - GREEN-Phase (mit Implementierung, HERMES_HOME=/tmp/fakehome):
   - `python3 -m pytest tests/agent/test_tool_guardrails.py tests/agent/test_agent_guardrails.py -q` → **57 passed** (56 Baseline + M3-Test).
   - `python3 -m pytest tests/hermes_cli/test_kanban_worker_exit_trailer.py -q` → **7 passed** (inkl. M2-Test).
@@ -88,6 +90,7 @@ und `test_identical_call_streak_fires_with_volatile_args_60s_apart` schlugen feh
 1. Fix: `git commit fd9a28f25f` — Schatten-Definitionen entfernt, `canonical_tool_args`
    auf `_canonical_json(dict(args))` zurückgesetzt (Strip passiert allein in
    `ToolCallSignature.from_call`).
+<!-- no-tmp: ok — worklog documents the literal test env var of the original run -->
 2. Suite: `HERMES_HOME=/tmp/fakehome_79cf python3 -m pytest tests/agent/test_tool_guardrails.py
    tests/agent/test_agent_guardrails.py -q` → **61 passed** (56 Baseline + 5 neue).
 3. M2-Test: `tests/hermes_cli/test_kanban_worker_exit_trailer.py -q` → **6 passed**,
