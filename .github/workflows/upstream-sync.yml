@@ -1,0 +1,105 @@
+name: Upstream Release Sync
+
+# Bi-weekly merge of the latest stable upstream release into this fork's main.
+#
+# Runs daily, but merges at most once every 14 days and only when upstream has
+# a new stable release tag that is not yet an ancestor of main. Conflicts fail
+# the job without pushing; nothing is force-pushed.
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Bypass the 14-day gate (still skips if the release is already merged)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: upstream-release-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'kijan007/hermes-agent'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a  # v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve latest upstream stable release
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api repos/NousResearch/hermes-agent/releases/latest --jq .tag_name)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Latest upstream stable release: $tag"
+
+      - name: Fetch upstream tags
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/NousResearch/hermes-agent.git 2>/dev/null || true
+          git fetch --no-tags upstream "refs/tags/${{ steps.release.outputs.tag }}:refs/tags/${{ steps.release.outputs.tag }}"
+
+      - name: Check whether a merge is due
+        id: gate
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if git merge-base --is-ancestor "$TAG" HEAD; then
+            echo "due=false" >> "$GITHUB_OUTPUT"
+            echo "$TAG is already merged into main"
+            exit 0
+          fi
+          last=$(git log -1 --format=%ct --merges --grep='^Merge upstream v' HEAD || true)
+          if [ -z "$last" ]; then last=0; fi
+          now=$(date +%s)
+          age=$(( now - last ))
+          if [ "$FORCE" != "true" ] && [ "$age" -lt $(( 14 * 86400 )) ]; then
+            echo "due=false" >> "$GITHUB_OUTPUT"
+            echo "Last upstream merge was $(( age / 86400 )) days ago (< 14); skipping"
+            exit 0
+          fi
+          echo "due=true" >> "$GITHUB_OUTPUT"
+          echo "Merging $TAG into main"
+
+      - name: Merge upstream release
+        if: steps.gate.outputs.due == 'true'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "hermes-upstream-sync[bot]"
+          git config user.email "hermes-upstream-sync[bot]@users.noreply.github.com"
+          git merge --no-ff -m "Merge upstream $TAG into main" "$TAG"
+          git push origin HEAD:main
+
+      - name: Disable all other workflows
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Keep this sync workflow enabled; upstream ships ~60 workflows and
+          # only this fork's sync should run. Also covers workflow files newly
+          # added by the upstream merge above.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows?per_page=100" \
+            --jq '.workflows[] | select(.state == "active") | select(.path != ".github/workflows/upstream-sync.yml") | .id' |
+          while read -r id; do
+            echo "Disabling workflow id $id"
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable"
+          done
+          echo "## Upstream sync" >> "$GITHUB_STEP_SUMMARY"
+          echo "Merged \`${{ steps.release.outputs.tag }}\` into \`main\`." >> "$GITHUB_STEP_SUMMARY"
