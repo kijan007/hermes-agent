@@ -875,6 +875,7 @@ class _Ctx:
     base_url: str = ""  # the route the call went to; "" when the caller did not say
     anonymous: bool = False
     rate_limit_error: Optional[Exception] = None
+    observed_at: float = 0.0  # when the caller saw the failure; reset windows anchor here
 
     def __post_init__(self) -> None:
         self.error_type = type(self.error).__name__
@@ -886,6 +887,12 @@ class _Ctx:
             self.headers = _from_cause_chain(self.error, _headers_of, {})
         self.provider_slug = (self.provider or "").strip().lower()
         self.model_slug = (self.model or "").strip().lower()
+
+    def now(self) -> float:
+        """Reset windows anchor to when the failure was observed, not to when the
+        classifier got around to it: the first call in a process pays plugin discovery,
+        and a wait stamped after that drift is longer than the provider's real window."""
+        return self.observed_at or time.time()
 
     def large_session(self, frac: float, tokens: int, messages: int) -> bool:
         """Absolute thresholds only proxy for smaller context windows."""
@@ -1012,14 +1019,14 @@ def _nous_welcome_tier(c: _Ctx) -> Optional[Verdict]:
         from agent.nous_rate_guard import welcome_refusal_from_headers
         refusal = parse_welcome_refusal(c.body)
         if not refusal or not refusal["retry_after"]:
-            wait = _rate_limit_reset_seconds(c.msg, reset_envelope(c.rate_limit_error, c.body), c.headers)
+            wait = _rate_limit_reset_seconds(c.msg, reset_envelope(c.rate_limit_error, c.body), c.headers, now=c.now())
             fallback = welcome_refusal_from_headers(c.headers, body_wait=wait)
             refusal = {**refusal, "retry_after": fallback["retry_after"]} if refusal else fallback
         ctx = {"welcome_refusal": refusal}
         if refusal["reason"] in WELCOME_TIER_GATE_REASONS:
             return _v(_R.model_not_found, retryable=False, should_fallback=True, error_context=ctx)
         if refusal["retry_after"] > 0:
-            ctx["reset_at"] = time.time() + refusal["retry_after"]
+            ctx["reset_at"] = c.now() + refusal["retry_after"]
         return _v(_R.rate_limit, should_fallback=True, error_context=ctx)
     # The route-keyed dark-tier 403 applies only to a 403 that says nothing else: a safety refusal
     # or a billing wall on the welcome host keeps its own classification (and its own recovery).
@@ -1220,6 +1227,7 @@ def classify_api_error(
     ``api_key`` identifies an anonymous request; a host or fairshare reason alone does not.
     The credential is never included in the returned context."""
     from hermes_cli.anon_auth import is_anonymous_request
+    observed_at = time.time()
     status_code = _extract_status_code(error)
     # Some SDK RateLimitError / AuthenticationError classes set no .status_code; the class names it.
     if status_code is None:
@@ -1232,6 +1240,7 @@ def classify_api_error(
         error, status_code, body, _build_error_msg(error, body), provider, model,
         approx_tokens, context_length, num_messages, str(base_url or ""),
         anonymous=is_anonymous_request(provider, api_key), rate_limit_error=rate_limit_error,
+        observed_at=observed_at,
     )
     stage, verdict = next(((s, v) for s in _STAGES if (v := s(c)) is not None), (None, _V_UNKNOWN))
     extra = _shape_context(c, verdict, hooked=stage in (_plugin_verdict, _profile_verdict))
@@ -1392,7 +1401,7 @@ def _status_403(c: _Ctx) -> Verdict:
     # fairshare bodies) is not the refusal saying it will lift.
     reset = reset_delay_from_message(c.msg)
     if reset:
-        return _v(_R.rate_limit, **_ROTATE_FALLBACK, error_context={"reset_at": time.time() + reset})
+        return _v(_R.rate_limit, **_ROTATE_FALLBACK, error_context={"reset_at": c.now() + reset})
     if c.code in _403_TRANSIENT_CODES:
         return _V_OVERLOADED
     if _explicit_error_code_field(c.body) == "server_error" and any(
@@ -1446,9 +1455,9 @@ def _status_429(c: _Ctx) -> Verdict:
     if quota_wall and not explicit_rate_limit and not transient:
         return _V_BILLING
     # Carry the reset window so the terminal copy can name it instead of "wait a minute" (#89401).
-    reset = _rate_limit_reset_seconds(c.msg, body, c.headers)
+    reset = _rate_limit_reset_seconds(c.msg, body, c.headers, now=c.now())
     if reset:
-        return _v(_R.rate_limit, **_ROTATE_FALLBACK, error_context={"reset_at": time.time() + reset})
+        return _v(_R.rate_limit, **_ROTATE_FALLBACK, error_context={"reset_at": c.now() + reset})
     return _V_RATE_LIMIT
 
 
@@ -1736,11 +1745,11 @@ def _has_usage_limit_transient_signal(error_msg: str, body: dict, response_heade
     return False
 
 
-def _rate_limit_reset_seconds(error_msg: str, body: dict, response_headers) -> Optional[float]:
+def _rate_limit_reset_seconds(error_msg: str, body: dict, response_headers, *, now: Optional[float] = None) -> Optional[float]:
     """Prefer explicit reset fields, then the header, inner/outer retry_after and finally prose."""
     payloads = (_error_obj(body), body)
     for payload in payloads:
-        if (reset := body_reset(payload)) is not None:
+        if (reset := body_reset(payload, now=now)) is not None:
             return reset[1]
     for value in (response_headers, *(p.get("retry_after") for p in payloads)):
         if seconds := parse_retry_after_seconds(value):

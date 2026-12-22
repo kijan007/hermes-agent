@@ -15,8 +15,13 @@ from agent.credential_pool_timestamps import _parse_absolute_timestamp
 from agent.retry_utils import http_date_timestamp, parse_retry_after_seconds
 
 
-def body_reset(payload: dict[str, Any], *, keep_expired: bool = False) -> Optional[tuple[Any, float]]:
-    """Return the pool's original instant and the classifier's remaining seconds, in that order."""
+def body_reset(payload: dict[str, Any], *, keep_expired: bool = False, now: Optional[float] = None) -> Optional[tuple[Any, float]]:
+    """Return the pool's original instant and the classifier's remaining seconds, in that order.
+
+    ``now`` anchors both readings to one instant (the caller's observation time): a reset window
+    read late must not lose the latency it took to get here."""
+    if now is None:
+        now = time.time()
     for key in ("resets_at", "reset_at"):
         raw = payload.get(key)
         if isinstance(raw, bool):
@@ -27,7 +32,6 @@ def body_reset(payload: dict[str, Any], *, keep_expired: bool = False) -> Option
             continue
         if instant is None and isinstance(raw, str):
             raw = instant = http_date_timestamp(raw)
-        now = time.time()
         if instant is not None and math.isfinite(instant) and instant > 0 and (instant > now or keep_expired):
             return raw, max(0.0, instant - now)
     duration = payload.get("resets_in_seconds")
@@ -37,7 +41,7 @@ def body_reset(payload: dict[str, Any], *, keep_expired: bool = False) -> Option
         except (ValueError, OverflowError):
             return None
         if math.isfinite(seconds) and seconds > 0:
-            return time.time() + seconds, seconds
+            return now + seconds, seconds
     return None
 
 
