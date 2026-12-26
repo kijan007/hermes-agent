@@ -4053,11 +4053,15 @@ Write only the summary body. Do not include any preamble or prefix."""
             if anchor_idx >= cut_idx:
                 return cut_idx
             new_cut = max(self._align_boundary_backward(messages, anchor_idx), head_end + 1)
-            if not (
-                new_cut < cut_idx and allow_split_turn
-                and any(messages[i].get("tool_calls") for i in range(new_cut, cut_idx))
-                and sum(map(self._tail_row_pricer(messages), range(new_cut, cut_idx))) > soft_ceiling
-            ):
+            over = False
+            if new_cut < cut_idx and allow_split_turn and any(messages[i].get("tool_calls") for i in range(new_cut, cut_idx)):
+                price = self._tail_row_pricer(messages)
+                span = sum(map(price, range(new_cut, cut_idx)))
+                walked = sum(map(price, range(cut_idx, len(messages))))
+                # The reply may only take the room the walked tail left, else span and tail keep twice the
+                # ceiling. Half stays free for a short reply ahead of an indivisible oversized group.
+                over = span > max(soft_ceiling - walked, soft_ceiling // 2)
+            if not over:
                 if not self.quiet_mode:
                     logger.debug("Anchoring tail cut to assistant reply %d (was %d, aligned %d)", anchor_idx, cut_idx, new_cut)
                 return new_cut

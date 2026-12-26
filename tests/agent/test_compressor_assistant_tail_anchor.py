@@ -275,6 +275,20 @@ class TestFindTailCutByTokensAnchorsAssistant:
         assert "PART 1 LEADING REPLY" in tail_contents
         assert "PART 2 FINAL REPLY" in tail_contents
 
+    def test_old_reply_is_summarised_when_reply_plus_tail_exceed_ceiling(self, compressor):
+        """Added span and walked tail may each fit the ceiling; together they must not keep twice of it."""
+        c = compressor
+        c.tail_token_budget = 100  # soft ceiling 150
+        call = lambda i, text=None: {"role": "assistant", "content": text,
+                                     "tool_calls": [{"id": f"c{i}", "function": {"name": "t", "arguments": "{}"}}]}
+        result = lambda i: {"role": "tool", "content": "x" * 200, "tool_call_id": f"c{i}"}
+        messages = [
+            {"role": "system", "content": "sys"}, {"role": "user", "content": "task"},
+            call(0), result(0), call(1, "OLD REPLY"), result(1), call(2), result(2), call(3), result(3),
+        ]
+        cut = c._find_tail_cut_by_tokens(messages, head_end=2)
+        assert "OLD REPLY" not in [m.get("content") for m in messages[cut:]]
+
     def test_multi_row_reply_over_ceiling_prefix_keeps_later_visible_rows(self, compressor):
         """#131412 bound on an oversized earlier round falls back to the later rows that fit, not to no anchor."""
         c = compressor
